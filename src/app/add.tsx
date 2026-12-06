@@ -1,7 +1,7 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Banner, Button, Chip, Field, FormScroll, Row, colors, text } from '../components/ui';
+import { Banner, Button, Chip, Field, FormScroll, Row, Segmented, colors, text } from '../components/ui';
 import { addService, deleteService, updateService, useSheet } from '../lib/api';
 import {
   FEE_NAMES,
@@ -69,7 +69,10 @@ export default function AddService() {
   const [fixes, setFixes] = useState(data?.log.find((e) => e.fixedBy && e.fixedBy === old?.id)?.id ?? '');
   const [wMonths, setWMonths] = useState(old?.warrantyMonths ? String(old.warrantyMonths) : '');
   const [wMiles, setWMiles] = useState(old?.warrantyMiles ? String(old.warrantyMiles) : '');
-  const [showWarranty, setShowWarranty] = useState(!!(old?.warrantyMonths || old?.warrantyMiles));
+  // Extras (warranty, troubleshooting, fixes an issue) stay tucked away unless this entry already uses them.
+  const [showMore, setShowMore] = useState(!!(old?.warrantyMonths || old?.warrantyMiles || old?.troubleshooting));
+  // Logging from an item page: the item is known, so its chips stay hidden until "change".
+  const [pickItem, setPickItem] = useState(!old && !params.item);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -140,40 +143,43 @@ export default function AddService() {
         </Banner>
       )}
 
-      <Text style={text.heading}>For</Text>
-      <Row style={styles.wrapRow}>
-        {items.map((i) => (
-          <Chip
-            key={i.name}
-            label={displayName(i)}
-            selected={item === i.name}
-            onPress={() => {
-              setItem(i.name);
-              setService('');
-            }}
-          />
-        ))}
-      </Row>
+      {pickItem || !selected ? (
+        <Row style={styles.wrapRow}>
+          {items.map((i) => (
+            <Chip
+              key={i.name}
+              label={displayName(i)}
+              selected={item === i.name}
+              onPress={() => {
+                setItem(i.name);
+                setService('');
+                setFixes('');
+              }}
+            />
+          ))}
+        </Row>
+      ) : (
+        <Text style={text.muted}>
+          For <Text style={[text.body, { fontWeight: '600' }]}>{displayName(selected)}</Text>
+          <Text style={{ color: colors.primary }} onPress={() => setPickItem(true)}>
+            {'  '}change
+          </Text>
+        </Text>
+      )}
 
       {item ? (
         <>
-          <Text style={text.heading}>Type</Text>
-          <Row style={styles.wrapRow}>
-            {KINDS.map((k) => (
-              <Chip
-                key={k}
-                label={k}
-                selected={kind === k}
-                onPress={() => {
-                  if (k === kind) return;
-                  // Carry a picked name over as typed text so switching type doesn't lose it.
-                  if (service && service !== OTHER) setOtherName(service);
-                  setService(k !== 'Repair' && k !== 'Issue' && service && service !== OTHER && choicesFor(item, k).includes(service) ? service : '');
-                  setKind(k);
-                }}
-              />
-            ))}
-          </Row>
+          <Segmented
+            options={KINDS}
+            value={kind}
+            onChange={(k) => {
+              if (k === kind) return;
+              // Carry a picked name over as typed text so switching type doesn't lose it.
+              if (service && service !== OTHER) setOtherName(service);
+              setService(k !== 'Repair' && k !== 'Issue' && service && service !== OTHER && choicesFor(item, k).includes(service) ? service : '');
+              setKind(k);
+            }}
+          />
           {kind !== 'Repair' && !issue && (
             <Row style={styles.wrapRow}>
               {[...choices, OTHER].map((s) => (
@@ -188,7 +194,7 @@ export default function AddService() {
               onChangeText={setOtherName}
               placeholder={
                 kind === 'Repair'
-                  ? 'e.g. Engine trouble: replaced coil pack'
+                  ? 'e.g. Replaced coil pack'
                   : kind === 'Fee'
                     ? 'e.g. Parking permit'
                     : issue
@@ -197,46 +203,44 @@ export default function AddService() {
               }
             />
           )}
-          {typing && (kind === 'Service' || kind === 'Repair') && (
-            <Text style={text.muted}>Names that match a scheduled service also count toward its due date.</Text>
-          )}
-          {issue && <Text style={text.muted}>A problem not fixed yet. Doesn't count toward cost or due dates.</Text>}
           {covering.map((w) => (
             <Banner key={w.entry.id} tone="warn">
               <Text style={text.body}>
-                🛡️ May be under warranty: {w.entry.service} ({formatDate(w.entry.date)}{w.entry.shop ? `, ${w.entry.shop}` : ''}), until{' '}
-                {warrantyUntil(w, meter)}.
+                🛡️ May be under warranty: {w.entry.service} ({formatDate(w.entry.date)}), until {warrantyUntil(w, meter)}.
               </Text>
             </Banner>
           ))}
-          {fixable.length > 0 && (
-            <>
-              <Text style={text.section}>Fixes an issue?</Text>
-              <Row style={styles.wrapRow}>
-                {fixable.map((e) => (
-                  <Chip key={e.id} label={`⚠️ ${e.service}`} selected={fixes === e.id} onPress={() => setFixes(fixes === e.id ? '' : e.id)} />
-                ))}
-              </Row>
-            </>
-          )}
         </>
       ) : null}
 
-      <Text style={text.heading}>Details</Text>
-      <Row style={styles.wrapRow}>
-        <Chip label="Today" selected={date === toISODate(new Date())} onPress={() => setDate(toISODate(new Date()))} />
-        <Chip label="Yesterday" selected={date === yesterday} onPress={() => setDate(yesterday)} />
+      <Row>
+        <View style={{ flex: 1 }}>
+          <Field
+            label="Date"
+            value={date}
+            onChangeText={setDate}
+            keyboardType="numbers-and-punctuation"
+            right={
+              <Text style={styles.quick}>
+                <Text onPress={() => setDate(toISODate(new Date()))}>Today</Text>
+                <Text style={{ color: colors.muted }}> · </Text>
+                <Text onPress={() => setDate(yesterday)}>Yest.</Text>
+              </Text>
+            }
+          />
+        </View>
+        {meter ? (
+          <View style={{ flex: 1 }}>
+            <Field
+              label={meter === 'hours' ? 'Hours' : 'Mileage'}
+              value={reading}
+              onChangeText={setReadingText}
+              placeholder={selected?.reading != null ? `last ${formatReading(selected.reading, meter)}` : ''}
+              keyboardType="number-pad"
+            />
+          </View>
+        ) : null}
       </Row>
-      <Field label="Date (year-month-day)" value={date} onChangeText={setDate} keyboardType="numbers-and-punctuation" />
-      {meter ? (
-        <Field
-          label={`${meter === 'hours' ? 'Hours' : 'Mileage'}${selected?.reading != null ? ` (last: ${formatReading(selected.reading, meter)})` : ''}`}
-          value={reading}
-          onChangeText={setReadingText}
-          placeholder={meter === 'hours' ? 'Hour meter reading' : 'Odometer reading'}
-          keyboardType="number-pad"
-        />
-      ) : null}
       <Row>
         {issue ? null : (
           <View style={{ flex: 1 }}>
@@ -244,32 +248,11 @@ export default function AddService() {
           </View>
         )}
         <View style={{ flex: 1 }}>
-          <Field label={issue ? 'Found by' : 'Shop / who'} value={shop} onChangeText={setShop} placeholder="e.g. Me" />
+          <Field label={issue ? 'Found by' : 'Shop'} value={shop} onChangeText={setShop} placeholder="e.g. Me" />
         </View>
       </Row>
-      {canWarranty &&
-        (showWarranty ? (
-          <Row>
-            <View style={{ flex: 1 }}>
-              <Field label="Warranty (months)" value={wMonths} onChangeText={setWMonths} placeholder="e.g. 12" keyboardType="number-pad" />
-            </View>
-            {meter ? (
-              <View style={{ flex: 1 }}>
-                <Field
-                  label={`Warranty (${meter === 'hours' ? 'hours' : 'miles'})`}
-                  value={wMiles}
-                  onChangeText={setWMiles}
-                  placeholder="e.g. 12000"
-                  keyboardType="number-pad"
-                />
-              </View>
-            ) : null}
-          </Row>
-        ) : (
-          <Text style={{ color: colors.primary, fontSize: 15 }} onPress={() => setShowWarranty(true)}>
-            ＋ Warranty
-          </Text>
-        ))}
+      <Field label="Notes" value={notes} onChangeText={setNotes} multiline placeholder="Parts, oil or filter type, anything to remember" />
+
       {issue && old ? (
         <>
           <Pressable
@@ -303,23 +286,58 @@ export default function AddService() {
           ) : null}
         </>
       ) : null}
-      <Field label="Notes" value={notes} onChangeText={setNotes} multiline placeholder="Parts, oil or filter type, anything to remember" />
-      {item && !issue ? (
-        <Pressable
-          onPress={() => setTrouble(!trouble)}
-          style={styles.check}
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: trouble }}
-        >
-          <Text style={{ fontSize: 22, color: trouble ? colors.primary : colors.muted }}>{trouble ? '☑' : '☐'}</Text>
-          <View style={{ flex: 1 }}>
-            <Text style={text.body}>Done while troubleshooting</Text>
-            <Text style={text.muted}>Not because it was due. Shows with a *; a scheduled service still resets its schedule.</Text>
-          </View>
-        </Pressable>
-      ) : null}
 
-      <Button label={busy ? 'Saving…' : 'Save'} onPress={save} disabled={busy || (!!params.id && !old)} style={{ marginTop: 8 }} />
+      {item && !issue ? (
+        showMore ? (
+          <>
+            {canWarranty && (
+              <Row>
+                <View style={{ flex: 1 }}>
+                  <Field label="Warranty (months)" value={wMonths} onChangeText={setWMonths} placeholder="e.g. 12" keyboardType="number-pad" />
+                </View>
+                {meter ? (
+                  <View style={{ flex: 1 }}>
+                    <Field
+                      label={`Warranty (${meter === 'hours' ? 'hours' : 'miles'})`}
+                      value={wMiles}
+                      onChangeText={setWMiles}
+                      placeholder="e.g. 12000"
+                      keyboardType="number-pad"
+                    />
+                  </View>
+                ) : null}
+              </Row>
+            )}
+            <Pressable
+              onPress={() => setTrouble(!trouble)}
+              style={styles.check}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: trouble }}
+            >
+              <Text style={{ fontSize: 22, color: trouble ? colors.primary : colors.muted }}>{trouble ? '☑' : '☐'}</Text>
+              <Text style={[text.body, { flex: 1 }]}>
+                Done while troubleshooting <Text style={text.muted}>(not because it was due; shows a *)</Text>
+              </Text>
+            </Pressable>
+          </>
+        ) : (
+          <Text style={styles.more} onPress={() => setShowMore(true)}>
+            More ▾ <Text style={text.muted}>warranty, troubleshooting</Text>
+          </Text>
+        )
+      ) : null}
+      {fixable.length > 0 && (
+        <>
+          <Text style={text.section}>Fixes an issue?</Text>
+          <Row style={styles.wrapRow}>
+            {fixable.map((e) => (
+              <Chip key={e.id} label={`⚠️ ${e.service}`} selected={fixes === e.id} onPress={() => setFixes(fixes === e.id ? '' : e.id)} />
+            ))}
+          </Row>
+        </>
+      )}
+
+      <Button label={busy ? 'Saving…' : 'Save'} onPress={save} disabled={busy || (!!params.id && !old)} style={{ marginTop: 4 }} />
       {old && (
         <Text
           style={{ color: colors.danger, fontSize: 15, textAlign: 'center', marginTop: 8 }}
@@ -352,4 +370,6 @@ const styles = StyleSheet.create({
   check: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 4 },
   wrap: { padding: 16, gap: 12, paddingBottom: 40 },
   wrapRow: { flexWrap: 'wrap', gap: 8 },
+  quick: { color: colors.primary, fontSize: 14 },
+  more: { color: colors.primary, fontSize: 15, paddingVertical: 4 },
 });

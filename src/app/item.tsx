@@ -1,7 +1,7 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Linking, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
-import { Banner, Button, Card, Field, FormScroll, Row, StatusPill, colors, text } from '../components/ui';
+import { Banner, Button, Card, Field, FormScroll, Row, StatusPill, colors, kindColor, text } from '../components/ui';
 import { MileageChart } from '../components/MileageChart';
 import {
   deleteReading,
@@ -44,6 +44,7 @@ import {
   warrantyForIssue,
   warrantyUntil,
   work,
+  kindOf,
   type Meter,
   type Reading,
   type ScheduleItem,
@@ -88,6 +89,12 @@ export default function ItemScreen() {
   const title = itemTitle(it);
   const issues = openIssues(it.name, data);
   const warranties = activeWarranties(it, data);
+  /** "Open · 🛡️ under warranty" or "Resolved 2026-12-20 by EGR valve replacement". */
+  const issueStatus = (e: (typeof history)[number]) => {
+    if (!e.resolved) return `Open${warrantyForIssue(e, data).length ? ' · 🛡️ under warranty' : ''}`;
+    const fix = data.log.find((x) => x.id === e.fixedBy);
+    return `Resolved ${formatDate(e.resolved)}${fix ? ` by ${fix.service}` : ''}`;
+  };
 
   async function run(fn: () => Promise<unknown>, done?: () => void) {
     setBusy(true);
@@ -563,26 +570,25 @@ export default function ItemScreen() {
               onPress={e.id ? () => router.push({ pathname: '/add', params: { id: e.id } }) : undefined}
             >
               <Row style={{ justifyContent: 'space-between' }}>
-                <Text style={[text.body, { fontWeight: '600', flex: 1 }, isIssue(e) && !e.resolved && { color: colors.danger }]}>
-                  {isIssue(e) ? '⚠️ ' : ''}
+                <Text
+                  style={[text.body, { fontWeight: '600', flex: 1 }, isIssue(e) && !e.resolved && { color: colors.danger }]}
+                  numberOfLines={2}
+                >
+                  {isIssue(e) ? '⚠️ ' : <Text style={{ color: kindColor[kindOf(e, data)] }}>● </Text>}
                   {entryLabel(e)}
                 </Text>
                 {e.cost && !isIssue(e) ? <Text style={[text.body, { fontWeight: '600' }]}>{formatCost(e.cost)}</Text> : null}
               </Row>
-              {isIssue(e) ? (
-                <Text style={text.muted}>
-                  {e.resolved
-                    ? `Resolved ${formatDate(e.resolved)}${(() => {
-                        const f = data.log.find((x) => x.id === e.fixedBy);
-                        return f ? ` by ${f.service}` : '';
-                      })()}`
-                    : `Open${warrantyForIssue(e, data).length ? ' · 🛡️ under warranty' : ''}`}
+              <Text style={text.muted} numberOfLines={1}>
+                {[formatDate(e.date), e.reading !== null && m && formatReading(e.reading, m), !isIssue(e) && e.shop].filter(Boolean).join(' · ')}
+                {isIssue(e) ? ` · ${issueStatus(e)}` : ''}
+              </Text>
+              {/* Notes stay to one line so the list is easy to scan; tap the card for the rest. */}
+              {e.notes ? (
+                <Text style={text.muted} numberOfLines={1}>
+                  {e.notes}
                 </Text>
               ) : null}
-              <Text style={text.muted}>
-                {[formatDate(e.date), e.reading !== null && m && formatReading(e.reading, m), e.shop].filter(Boolean).join(' · ')}
-              </Text>
-              {e.notes ? <Text style={text.body}>{e.notes}</Text> : null}
             </Card>
           ))}
         </View>
