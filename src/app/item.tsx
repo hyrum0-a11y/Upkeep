@@ -38,6 +38,12 @@ import {
   readingHistory,
   toISODate,
   summarize,
+  activeWarranties,
+  isIssue,
+  openIssues,
+  warrantyForIssue,
+  warrantyUntil,
+  work,
   type Meter,
   type Reading,
   type ScheduleItem,
@@ -80,6 +86,8 @@ export default function ItemScreen() {
   const usage = perMonth(it.name, data);
   const fuel = isVehicle(it) ? fuelStats(it.name, data) : null;
   const title = itemTitle(it);
+  const issues = openIssues(it.name, data);
+  const warranties = activeWarranties(it, data);
 
   async function run(fn: () => Promise<unknown>, done?: () => void) {
     setBusy(true);
@@ -154,7 +162,7 @@ export default function ItemScreen() {
             </Text>
           ))}
           {(() => {
-            const recent = history.filter((e) => e.service === s.service);
+            const recent = work(history).filter((e) => e.service === s.service);
             return recent.length ? (
               <>
                 <Text style={[text.section, { marginTop: 6 }]}>Recent records</Text>
@@ -290,6 +298,21 @@ export default function ItemScreen() {
           </Text>
         ) : null}
         {usage !== null && m ? <Text style={text.body}>About {formatReading(usage, m)} per month</Text> : null}
+        {warranties.map((w) => (
+          <Text key={w.entry.id} style={text.body}>
+            🛡️ Under warranty until {warrantyUntil(w, m)} <Text style={text.muted}>({w.entry.service})</Text>
+          </Text>
+        ))}
+        {issues.map((e) => (
+          <Text
+            key={e.id}
+            style={[text.body, { color: colors.danger }]}
+            onPress={() => router.push({ pathname: '/add', params: { id: e.id } })}
+          >
+            ⚠️ {e.service}
+            {warrantyForIssue(e, data).length ? ' · 🛡️ under warranty' : ''}
+          </Text>
+        ))}
       </Card>
       {m ? <MileageChart item={it.name} data={data} meter={m} /> : null}
 
@@ -532,7 +555,7 @@ export default function ItemScreen() {
         <View key={year} style={{ gap: 8 }}>
           <Row style={{ justifyContent: 'space-between', marginTop: 4 }}>
             <Text style={text.h2}>{year}</Text>
-            <Text style={text.muted}>{formatCost(entries.reduce((t, e) => t + (e.cost ?? 0), 0))} spent</Text>
+            <Text style={text.muted}>{formatCost(work(entries).reduce((t, e) => t + (e.cost ?? 0), 0))} spent</Text>
           </Row>
           {entries.map((e) => (
             <Card
@@ -540,9 +563,22 @@ export default function ItemScreen() {
               onPress={e.id ? () => router.push({ pathname: '/add', params: { id: e.id } }) : undefined}
             >
               <Row style={{ justifyContent: 'space-between' }}>
-                <Text style={[text.body, { fontWeight: '600', flex: 1 }]}>{entryLabel(e)}</Text>
-                {e.cost ? <Text style={[text.body, { fontWeight: '600' }]}>{formatCost(e.cost)}</Text> : null}
+                <Text style={[text.body, { fontWeight: '600', flex: 1 }, isIssue(e) && !e.resolved && { color: colors.danger }]}>
+                  {isIssue(e) ? '⚠️ ' : ''}
+                  {entryLabel(e)}
+                </Text>
+                {e.cost && !isIssue(e) ? <Text style={[text.body, { fontWeight: '600' }]}>{formatCost(e.cost)}</Text> : null}
               </Row>
+              {isIssue(e) ? (
+                <Text style={text.muted}>
+                  {e.resolved
+                    ? `Resolved ${formatDate(e.resolved)}${(() => {
+                        const f = data.log.find((x) => x.id === e.fixedBy);
+                        return f ? ` by ${f.service}` : '';
+                      })()}`
+                    : `Open${warrantyForIssue(e, data).length ? ' · 🛡️ under warranty' : ''}`}
+                </Text>
+              ) : null}
               <Text style={text.muted}>
                 {[formatDate(e.date), e.reading !== null && m && formatReading(e.reading, m), e.shop].filter(Boolean).join(' · ')}
               </Text>

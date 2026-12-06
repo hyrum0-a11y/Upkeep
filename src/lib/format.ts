@@ -36,8 +36,14 @@ export type ServiceEntry = {
   notes: string;
   /** Done while chasing a problem, not because it was due. Still counts as done. Works with any kind. */
   troubleshooting?: boolean;
-  /** Service, Repair or Fee. Older entries have none; kindOf works it out. */
+  /** Service, Repair, Fee or Issue. Older entries have none; kindOf works it out. */
   kind?: Kind;
+  /** Issue only: date it was resolved (yyyy-mm-dd), and the id of the entry that fixed it. */
+  resolved?: string;
+  fixedBy?: string;
+  /** Repair / Service: warranty on the work, whichever runs out first. */
+  warrantyMonths?: number;
+  warrantyMiles?: number;
 };
 
 /** A schedule row with its worked-out last done / next due / status (see compute in data.ts). */
@@ -183,7 +189,7 @@ export function summarize(it: Item, data: SheetData, today: string = toISODate(n
   const sixMonthsAgo = toISODate(new Date(y, mo - 1 - 6, d));
   const yearAgo = toISODate(new Date(y - 1, mo - 1, d));
   const schedule = data.schedule.filter((s) => s.item === it.name);
-  const log = newestFirst(data.log.filter((e) => e.item === it.name));
+  const log = newestFirst(work(data.log).filter((e) => e.item === it.name));
   const count = (st: Status) => schedule.filter((s) => s.status === st).length;
   const upcoming = byUrgency(schedule.filter((s) => s.status !== 'No record' && (s.nextDate || s.nextReading !== null)));
   return {
@@ -236,7 +242,7 @@ export function itemIcon(it: Item): string {
   return '🔧';
 }
 
-export const KINDS = ['Service', 'Repair', 'Fee'] as const;
+export const KINDS = ['Service', 'Repair', 'Fee', 'Issue'] as const;
 export type Kind = (typeof KINDS)[number];
 export const isKind = (v: unknown): v is Kind => typeof v === 'string' && (KINDS as readonly string[]).includes(v);
 
@@ -247,8 +253,13 @@ export const FEE_NAMES = ['Registration renewal', 'Insurance', 'Property tax', '
 export const isFeeName = (name: string) =>
   /registration|insurance|\btax|\btitle\b|license|emissions|state inspection|\bfees?\b|\bpolicy\b|premium/i.test(name);
 
+/** A problem, code or symptom not fixed by this entry. Never counts toward cost or due dates. */
+export const isIssue = (e: ServiceEntry) => e.kind === 'Issue';
+/** Entries that cost money and can count toward the schedule (everything but Issues). */
+export const work = <T extends ServiceEntry>(log: T[]): T[] => log.filter((e) => !isIssue(e));
+
 /**
- * Service, Repair or Fee. Uses the entry's own kind when set. Older entries: fee-like names are fees,
+ * Service, Repair, Fee or Issue. Uses the entry's own kind when set. Older entries: fee-like names are fees,
  * troubleshooting entries are repairs, scheduled services are services, anything else is a repair.
  */
 export function kindOf(e: ServiceEntry, data: SheetData): Kind {
@@ -260,18 +271,18 @@ export function kindOf(e: ServiceEntry, data: SheetData): Kind {
 }
 
 export type KindTotals = { total: number; service: number; repair: number; fee: number; fuel: number };
-const KEY = { Service: 'service', Repair: 'repair', Fee: 'fee' } as const;
+const KEY = { Service: 'service', Repair: 'repair', Fee: 'fee', Issue: null } as const;
 
 /** Spending grouped by year (newest first), with per-item and service/repair/fee totals. */
 export function spendingByYear(data: SheetData, withFuel = false) {
   const years = new Map<string, KindTotals & { items: Map<string, KindTotals> }>();
-  const rows: (ServiceEntry | FuelEntry)[] = [...data.log, ...(withFuel ? (data.fuel ?? []) : [])];
+  const rows: (ServiceEntry | FuelEntry)[] = [...work(data.log), ...(withFuel ? (data.fuel ?? []) : [])];
   for (const e of rows) {
     if (!e.cost) continue;
     const y = e.date.slice(0, 4) || '—';
     const yr = years.get(y) ?? { total: 0, service: 0, repair: 0, fee: 0, fuel: 0, items: new Map() };
     const it = yr.items.get(e.item) ?? { total: 0, service: 0, repair: 0, fee: 0, fuel: 0 };
-    const k = 'service' in e ? KEY[kindOf(e as ServiceEntry, data)] : 'fuel';
+    const k = 'service' in e ? (KEY[kindOf(e as ServiceEntry, data)] ?? 'repair') : 'fuel';
     yr.total += e.cost;
     yr[k] += e.cost;
     it.total += e.cost;
@@ -317,7 +328,7 @@ export function monthlySpending(data: SheetData, months: number, today: string =
     const d = new Date(y, m - 1 - k, 1);
     out.push({ month: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`, total: 0, byItem: {}, byCategory: {} });
   }
-  const rows: (ServiceEntry | FuelEntry)[] = [...data.log, ...(withFuel ? (data.fuel ?? []) : [])];
+  const rows: (ServiceEntry | FuelEntry)[] = [...work(data.log), ...(withFuel ? (data.fuel ?? []) : [])];
   for (const e of rows) {
     if (!e.cost) continue;
     const row = out.find((r) => e.date.startsWith(r.month));
@@ -419,9 +430,55 @@ export type ChartMarker = { entry: ServiceEntry; reading: number };
 export function mileageChart(item: string, data: SheetData, start: string) {
   const all = readingHistory(item, data).reverse();
   const points = all.filter((p) => !start || p.date >= start);
-  const markers: ChartMarker[] = data.log
+  const markers: ChartMarker[] = work(data.log)
     .filter((e) => e.item === item && e.cost && (!start || e.date >= start))
     .map((e) => ({ entry: e, reading: e.reading ?? mileageAt(e.date, all) ?? 0 }))
     .sort((a, b) => a.entry.date.localeCompare(b.entry.date));
   return { points, markers };
 }
+
+// ---------- warranties and issues ----------
+
+export type Warranty = { entry: ServiceEntry; untilDate: string; untilReading: number | null };
+
+/** "2026-09-27" + 12 months, same rule as the due math (clamped to month end). */
+function plusMonths(iso: string, months: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const total = y * 12 + (m - 1) + months;
+  const ny = Math.floor(total / 12);
+  const nm = total % 12;
+  const last = new Date(ny, nm + 1, 0).getDate();
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${ny}-${p(nm + 1)}-${p(Math.min(d, last))}`;
+}
+
+/** Every warranty on an item's work (entries with warranty months and/or miles), newest first. */
+export function warrantiesFor(item: string, data: SheetData): Warranty[] {
+  return newestFirst(data.log.filter((e) => e.item === item && !isIssue(e) && (e.warrantyMonths || e.warrantyMiles))).map((e) => ({
+    entry: e,
+    untilDate: e.warrantyMonths ? plusMonths(e.date, e.warrantyMonths) : '',
+    untilReading: e.warrantyMiles && e.reading !== null ? e.reading + e.warrantyMiles : null,
+  }));
+}
+
+/** Covered on this date at this reading? Ends at whichever limit comes first. */
+export const coveredAt = (w: Warranty, date: string, reading: number | null) =>
+  date >= w.entry.date && (!w.untilDate || date <= w.untilDate) && (w.untilReading === null || reading === null || reading <= w.untilReading);
+
+/** Warranties still running today at the item's current reading. */
+export function activeWarranties(it: Item, data: SheetData, today: string = toISODate(new Date())): Warranty[] {
+  return warrantiesFor(it.name, data).filter((w) => coveredAt(w, today, it.reading));
+}
+
+/** "2027-09-27 or 99,000 mi". */
+export function warrantyUntil(w: Warranty, m: Meter): string {
+  return [w.untilDate, w.untilReading !== null && m ? formatReading(w.untilReading, m) : ''].filter(Boolean).join(' or ');
+}
+
+/** Warranties that covered the item when an Issue was logged (worth taking back to the shop). */
+export function warrantyForIssue(e: ServiceEntry, data: SheetData): Warranty[] {
+  return warrantiesFor(e.item, data).filter((w) => w.entry.id !== e.id && coveredAt(w, e.date, e.reading));
+}
+
+/** An item's unresolved Issues, newest first. */
+export const openIssues = (item: string, data: SheetData) => newestFirst(data.log.filter((e) => e.item === item && isIssue(e) && !e.resolved));

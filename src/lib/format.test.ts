@@ -27,6 +27,10 @@ import {
   spendingByYear,
   statusLine,
   summarize,
+  activeWarranties,
+  openIssues,
+  warrantyForIssue,
+  warrantyUntil,
 } from './format.ts';
 import { reminderPlan } from './remindersPlan.ts';
 
@@ -471,4 +475,41 @@ test('fuel: MPG between full fills, readings, spending toggle, round-trip', () =
   assert.equal(back.fuel[1].full, false);
   s = D.deleteFuel(s, s.fuel[0].id);
   assert.equal(s.fuel.length, 3);
+});
+
+test('issues and warranties', () => {
+  let s = D.parseStore(
+    JSON.stringify({
+      items: [{ name: 'Sentra', type: 'Vehicle', meter: 'miles', reading: 93453, readingUpdated: '2026-12-06' }],
+      schedule: [{ item: 'Sentra', service: 'EGR check', every: null, everyMonths: 12 }],
+      log: [
+        { id: 'egr', item: 'Sentra', date: '2026-09-27', reading: 87000, service: 'EGR valve replacement', cost: 1130.99, kind: 'Repair', warrantyMonths: 12, warrantyMiles: 12000 },
+        { id: 'cel', item: 'Sentra', date: '2026-12-06', reading: 93453, service: 'EGR check', cost: 50, kind: 'Issue' },
+      ],
+    }),
+  );
+  // round-trips the new fields
+  s = D.parseStore(D.serializeStore(s));
+  assert.equal(s.log[0].warrantyMiles, 12000);
+  const c = D.compute(s, '2026-12-06');
+  // an Issue never resets a schedule or counts as spending
+  assert.equal(c.schedule[0].status, 'No record');
+  assert.equal(spendingByYear(c)[0].total, 1130.99);
+  assert.equal(summarize(c.items[0], c, '2026-12-06').last!.id, 'egr');
+  // warranty: 12 mo / 12k mi from 2026-09-27 at 87,000
+  const w = activeWarranties(c.items[0], c, '2026-12-06');
+  assert.equal(w.length, 1);
+  assert.equal(warrantyUntil(w[0], 'miles'), '2027-09-27 or 99,000 mi');
+  assert.equal(activeWarranties({ ...c.items[0], reading: 99500 }, c, '2026-12-06').length, 0);
+  assert.equal(activeWarranties(c.items[0], c, '2027-09-28').length, 0);
+  assert.equal(warrantyForIssue(c.log[1], c).length, 1);
+  assert.equal(openIssues('Sentra', c).length, 1);
+  // resolving links the fix; deleting the fix keeps it resolved but drops the link
+  s = D.resolveIssue(s, 'cel', '2026-12-20', 'egr');
+  assert.equal(s.log[1].fixedBy, 'egr');
+  assert.equal(openIssues('Sentra', D.compute(s, '2026-12-20')).length, 0);
+  s = D.deleteEntry(s, 'egr');
+  assert.equal(s.log[0].resolved, '2026-12-20');
+  assert.equal(s.log[0].fixedBy, undefined);
+  assert.throws(() => D.resolveIssue(s, 'nope', '2026-12-20'));
 });

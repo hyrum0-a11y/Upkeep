@@ -26,7 +26,6 @@ export default function RootLayout() {
         <Stack.Screen name="index" options={{ title: 'Upkeep', headerShown: false }} />
         <Stack.Screen name="list" options={{ title: 'Vehicles' }} />
         <Stack.Screen name="spending" options={{ title: 'Spending' }} />
-        <Stack.Screen name="usage" options={{ title: 'Usage history' }} />
         <Stack.Screen name="item" options={{ title: 'Item' }} />
         <Stack.Screen name="add" options={{ title: 'Log service' }} />
         <Stack.Screen name="edit" options={{ title: 'Edit' }} />

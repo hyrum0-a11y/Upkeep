@@ -13,6 +13,10 @@ import {
   isISODate,
   isBill,
   kindOf,
+  newestFirst,
+  warrantiesFor,
+  coveredAt,
+  warrantyUntil,
   parseNumber,
   toISODate,
   type Kind,
@@ -41,7 +45,7 @@ export default function AddService() {
   /** Names offered as chips for a type: scheduled services (fee-like ones under Fee) plus common fees. */
   const choicesFor = (it: string, k: Kind) => {
     const sched = data ? data.schedule.filter((s) => s.item === it).map((s) => s.service) : [];
-    if (k === 'Repair') return [];
+    if (k === 'Repair' || k === 'Issue') return [];
     const bill = items.some((i) => i.name === it && isBill(i));
     if (k === 'Service') return bill ? [] : sched.filter((n) => !isFeeName(n));
     return [
@@ -59,13 +63,32 @@ export default function AddService() {
   const [shop, setShop] = useState(old?.shop ?? '');
   const [notes, setNotes] = useState(old?.notes ?? '');
   const [trouble, setTrouble] = useState(!!old?.troubleshooting);
+  // Issue: resolved date and the entry that fixed it. Repair/Service: an open Issue this fixes, and warranty.
+  const [resolved, setResolved] = useState(old?.resolved ?? '');
+  const [fixedBy, setFixedBy] = useState(old?.fixedBy ?? '');
+  const [fixes, setFixes] = useState(data?.log.find((e) => e.fixedBy && e.fixedBy === old?.id)?.id ?? '');
+  const [wMonths, setWMonths] = useState(old?.warrantyMonths ? String(old.warrantyMonths) : '');
+  const [wMiles, setWMiles] = useState(old?.warrantyMiles ? String(old.warrantyMiles) : '');
+  const [showWarranty, setShowWarranty] = useState(!!(old?.warrantyMonths || old?.warrantyMiles));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   const selected = items.find((i) => i.name === item);
   const meter = selected?.meter ?? '';
   const choices = choicesFor(item, kind);
-  const typing = kind === 'Repair' || service === OTHER;
+  const typing = kind === 'Repair' || kind === 'Issue' || service === OTHER;
+  const issue = kind === 'Issue';
+  const canWarranty = kind === 'Repair' || kind === 'Service';
+  // Open issues this entry could fix (plus the one it already fixed, when editing).
+  const fixable = data && item && !issue ? data.log.filter((e) => e.item === item && e.kind === 'Issue' && (!e.resolved || e.id === fixes)) : [];
+  // Work on this item since the issue, offered as "Fixed by".
+  const fixCandidates =
+    data && old && issue ? newestFirst(data.log.filter((e) => e.item === item && e.kind !== 'Issue' && e.date >= old.date)).slice(0, 6) : [];
+  // Warranty that covers a new issue on this date / reading.
+  const covering =
+    data && issue && isISODate(date)
+      ? warrantiesFor(item, data).filter((w) => w.entry.id !== old?.id && coveredAt(w, date, meter ? (parseNumber(reading) ?? null) : null))
+      : [];
   const yesterday = toISODate(new Date(Date.now() - 86_400_000));
 
   async function save() {
@@ -73,10 +96,14 @@ export default function AddService() {
     const r = meter ? parseNumber(reading) : null;
     const c = parseNumber(cost);
     if (!item) return setErr('Pick what was serviced.');
-    if (!name) return setErr(kind === 'Repair' ? 'Say what was fixed.' : `Pick or type the ${kind.toLowerCase()}.`);
+    if (!name) return setErr(kind === 'Repair' ? 'Say what was fixed.' : issue ? "Say what's wrong." : `Pick or type the ${kind.toLowerCase()}.`);
     if (!isISODate(date)) return setErr('Date should look like 2026-11-20.');
     if (Number.isNaN(r) || (r !== null && r < 0)) return setErr('The reading must be a number.');
     if (Number.isNaN(c)) return setErr('Cost must be a number.');
+    const wm = canWarranty ? parseNumber(wMonths) : null;
+    const wmi = canWarranty && meter ? parseNumber(wMiles) : null;
+    if (Number.isNaN(wm) || Number.isNaN(wmi)) return setErr('Warranty months and miles must be numbers.');
+    if (issue && resolved && !isISODate(resolved)) return setErr('Resolved date should look like 2026-11-20.');
     setBusy(true);
     setErr(null);
     try {
@@ -85,13 +112,17 @@ export default function AddService() {
         date,
         reading: r,
         service: name,
-        cost: c,
+        cost: issue ? null : c,
         shop: shop.trim(),
         notes: notes.trim(),
         kind,
-        ...(trouble ? { troubleshooting: true } : {}),
+        ...(trouble && !issue ? { troubleshooting: true } : {}),
+        ...(issue && resolved ? { resolved, ...(fixedBy ? { fixedBy } : {}) } : {}),
+        ...(wm ? { warrantyMonths: wm } : {}),
+        ...(wmi ? { warrantyMiles: wmi } : {}),
       };
-      await (old ? updateService(old.id, entry) : addService(entry));
+      const fix = fixes && !issue && fixable.some((e) => e.id === fixes && !e.resolved) ? fixes : undefined;
+      await (old ? updateService(old.id, entry, fix) : addService(entry, fix));
       router.back();
     } catch (e) {
       setErr((e as Error).message);
@@ -137,13 +168,13 @@ export default function AddService() {
                   if (k === kind) return;
                   // Carry a picked name over as typed text so switching type doesn't lose it.
                   if (service && service !== OTHER) setOtherName(service);
-                  setService(k !== 'Repair' && service && service !== OTHER && choicesFor(item, k).includes(service) ? service : '');
+                  setService(k !== 'Repair' && k !== 'Issue' && service && service !== OTHER && choicesFor(item, k).includes(service) ? service : '');
                   setKind(k);
                 }}
               />
             ))}
           </Row>
-          {kind !== 'Repair' && (
+          {kind !== 'Repair' && !issue && (
             <Row style={styles.wrapRow}>
               {[...choices, OTHER].map((s) => (
                 <Chip key={s} label={s} selected={service === s} onPress={() => setService(s)} />
@@ -152,15 +183,42 @@ export default function AddService() {
           )}
           {typing && (
             <Field
-              label={kind === 'Repair' ? 'What was fixed' : kind === 'Fee' ? 'What fee' : 'What was done'}
+              label={kind === 'Repair' ? 'What was fixed' : kind === 'Fee' ? 'What fee' : issue ? "What's wrong" : 'What was done'}
               value={otherName}
               onChangeText={setOtherName}
               placeholder={
-                kind === 'Repair' ? 'e.g. Engine trouble: replaced coil pack' : kind === 'Fee' ? 'e.g. Parking permit' : 'e.g. Wiper blades'
+                kind === 'Repair'
+                  ? 'e.g. Engine trouble: replaced coil pack'
+                  : kind === 'Fee'
+                    ? 'e.g. Parking permit'
+                    : issue
+                      ? 'e.g. Check engine light: P0401'
+                      : 'e.g. Wiper blades'
               }
             />
           )}
-          {typing && kind !== 'Fee' && <Text style={text.muted}>Names that match a scheduled service also count toward its due date.</Text>}
+          {typing && (kind === 'Service' || kind === 'Repair') && (
+            <Text style={text.muted}>Names that match a scheduled service also count toward its due date.</Text>
+          )}
+          {issue && <Text style={text.muted}>A problem not fixed yet. Doesn't count toward cost or due dates.</Text>}
+          {covering.map((w) => (
+            <Banner key={w.entry.id} tone="warn">
+              <Text style={text.body}>
+                🛡️ May be under warranty: {w.entry.service} ({formatDate(w.entry.date)}{w.entry.shop ? `, ${w.entry.shop}` : ''}), until{' '}
+                {warrantyUntil(w, meter)}.
+              </Text>
+            </Banner>
+          ))}
+          {fixable.length > 0 && (
+            <>
+              <Text style={text.section}>Fixes an issue?</Text>
+              <Row style={styles.wrapRow}>
+                {fixable.map((e) => (
+                  <Chip key={e.id} label={`⚠️ ${e.service}`} selected={fixes === e.id} onPress={() => setFixes(fixes === e.id ? '' : e.id)} />
+                ))}
+              </Row>
+            </>
+          )}
         </>
       ) : null}
 
@@ -180,15 +238,73 @@ export default function AddService() {
         />
       ) : null}
       <Row>
+        {issue ? null : (
+          <View style={{ flex: 1 }}>
+            <Field label="Cost" value={cost} onChangeText={setCost} placeholder="0.00" keyboardType="decimal-pad" />
+          </View>
+        )}
         <View style={{ flex: 1 }}>
-          <Field label="Cost" value={cost} onChangeText={setCost} placeholder="0.00" keyboardType="decimal-pad" />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Field label="Shop / who" value={shop} onChangeText={setShop} placeholder="e.g. Me" />
+          <Field label={issue ? 'Found by' : 'Shop / who'} value={shop} onChangeText={setShop} placeholder="e.g. Me" />
         </View>
       </Row>
+      {canWarranty &&
+        (showWarranty ? (
+          <Row>
+            <View style={{ flex: 1 }}>
+              <Field label="Warranty (months)" value={wMonths} onChangeText={setWMonths} placeholder="e.g. 12" keyboardType="number-pad" />
+            </View>
+            {meter ? (
+              <View style={{ flex: 1 }}>
+                <Field
+                  label={`Warranty (${meter === 'hours' ? 'hours' : 'miles'})`}
+                  value={wMiles}
+                  onChangeText={setWMiles}
+                  placeholder="e.g. 12000"
+                  keyboardType="number-pad"
+                />
+              </View>
+            ) : null}
+          </Row>
+        ) : (
+          <Text style={{ color: colors.primary, fontSize: 15 }} onPress={() => setShowWarranty(true)}>
+            ＋ Warranty
+          </Text>
+        ))}
+      {issue && old ? (
+        <>
+          <Pressable
+            onPress={() => setResolved(resolved ? '' : toISODate(new Date()))}
+            style={styles.check}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: !!resolved }}
+          >
+            <Text style={{ fontSize: 22, color: resolved ? colors.primary : colors.muted }}>{resolved ? '☑' : '☐'}</Text>
+            <Text style={[text.body, { flex: 1 }]}>Resolved</Text>
+          </Pressable>
+          {resolved ? (
+            <>
+              <Field label="Resolved on" value={resolved} onChangeText={setResolved} keyboardType="numbers-and-punctuation" />
+              {fixCandidates.length > 0 && (
+                <>
+                  <Text style={text.section}>Fixed by</Text>
+                  <Row style={styles.wrapRow}>
+                    {fixCandidates.map((e) => (
+                      <Chip
+                        key={e.id}
+                        label={`${formatDate(e.date)} ${e.service}`}
+                        selected={fixedBy === e.id}
+                        onPress={() => setFixedBy(fixedBy === e.id ? '' : e.id)}
+                      />
+                    ))}
+                  </Row>
+                </>
+              )}
+            </>
+          ) : null}
+        </>
+      ) : null}
       <Field label="Notes" value={notes} onChangeText={setNotes} multiline placeholder="Parts, oil or filter type, anything to remember" />
-      {item ? (
+      {item && !issue ? (
         <Pressable
           onPress={() => setTrouble(!trouble)}
           style={styles.check}
