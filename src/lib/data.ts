@@ -3,6 +3,9 @@
 
 import type { FuelEntry, Item, Kind, Meter, Reading, ScheduleItem, ServiceEntry, SheetData, Status } from './format';
 
+// Kept here (not imported from format) so this file has no runtime imports.
+const KIND_NAMES: Kind[] = ['Service', 'Repair', 'Fee', 'Issue'];
+
 export const DATA_FILE = 'upkeep.json';
 
 /** A schedule row as stored: how often. Last done / next due / status are worked out by `compute`. */
@@ -69,7 +72,23 @@ const ITEM_KEYS = [
   'covers',
 ];
 const SCHEDULE_KEYS = ['item', 'service', 'every', 'everyMonths', 'part'];
-const LOG_KEYS = ['id', 'date', 'item', 'reading', 'service', 'cost', 'shop', 'notes', 'entered', 'troubleshooting', 'kind'];
+const LOG_KEYS = [
+  'id',
+  'date',
+  'item',
+  'reading',
+  'service',
+  'cost',
+  'shop',
+  'notes',
+  'entered',
+  'troubleshooting',
+  'kind',
+  'resolved',
+  'fixedBy',
+  'warrantyMonths',
+  'warrantyMiles',
+];
 const READING_KEYS = ['id', 'item', 'date', 'reading'];
 const FUEL_KEYS = ['id', 'item', 'date', 'gallons', 'cost', 'reading', 'full', 'entered'];
 
@@ -132,7 +151,11 @@ export function parseStore(json: string): Store {
         notes: str(r.notes),
         entered: str(r.entered),
         ...(r.troubleshooting === true ? { troubleshooting: true } : {}),
-        ...(r.kind === 'Service' || r.kind === 'Repair' || r.kind === 'Fee' ? { kind: r.kind as Kind } : {}),
+        ...(KIND_NAMES.includes(r.kind as Kind) ? { kind: r.kind as Kind } : {}),
+        ...(str(r.resolved) ? { resolved: str(r.resolved) } : {}),
+        ...(str(r.fixedBy) ? { fixedBy: str(r.fixedBy) } : {}),
+        ...(num(r.warrantyMonths) ? { warrantyMonths: num(r.warrantyMonths)! } : {}),
+        ...(num(r.warrantyMiles) ? { warrantyMiles: num(r.warrantyMiles)! } : {}),
       }))
       .filter((e) => e.item && e.service),
     readings: list(raw.readings)
@@ -200,7 +223,8 @@ function daysBetween(fromIso: string, toIso: string): number {
 export function compute(store: Store, today: string): SheetData {
   const reading = new Map(store.items.map((i) => [i.name, i.reading]));
   const schedule: ScheduleItem[] = store.schedule.map((s) => {
-    const done = store.log.filter((e) => e.item === s.item && e.service === s.service);
+    // Issues are problems, not work done, so they never reset a schedule.
+    const done = store.log.filter((e) => e.item === s.item && e.service === s.service && e.kind !== 'Issue');
     const lastDone = done.reduce((max, e) => (e.date > max ? e.date : max), '');
     const readings = done.map((e) => e.reading).filter((r): r is number => r !== null);
     const lastReading = readings.length ? Math.max(...readings) : null;
@@ -253,12 +277,21 @@ export function updateEntry(s: Store, id: string, e: NewEntry, now: string): Sto
       ? { ...i, reading: e.reading, readingUpdated: now.slice(0, 10) }
       : i,
   );
-  return { ...s, items, log: s.log.map((x) => (x.id === id ? { ...e, id, entered: x.entered } : x)) };
+  // Keep fields this version doesn't know about (added by hand or by a newer version) so editing never loses them.
+  return { ...s, items, log: s.log.map((x) => (x.id === id ? { ...extras(x, LOG_KEYS), ...e, id, entered: x.entered } : x)) };
 }
 
 export function deleteEntry(s: Store, id: string): Store {
   if (!s.log.some((e) => e.id === id)) throw new Error('Entry not found. It may already be deleted.');
-  return { ...s, log: s.log.filter((e) => e.id !== id) };
+  // An Issue fixed by this entry stays resolved but loses the link.
+  return { ...s, log: s.log.filter((e) => e.id !== id).map((e) => (e.fixedBy === id ? (({ fixedBy: _f, ...rest }) => rest)(e) : e)) };
+}
+
+/** Mark an Issue resolved on a date, optionally linked to the entry that fixed it. */
+export function resolveIssue(s: Store, issueId: string, date: string, fixedBy?: string): Store {
+  const issue = s.log.find((e) => e.id === issueId);
+  if (!issue || issue.kind !== 'Issue') throw new Error('Issue not found. It may have been deleted.');
+  return { ...s, log: s.log.map((e) => (e.id === issueId ? { ...e, resolved: date, ...(fixedBy ? { fixedBy } : {}) } : e)) };
 }
 
 /**

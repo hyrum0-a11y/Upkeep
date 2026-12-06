@@ -109,7 +109,6 @@ export default function Home() {
               detail={`$${Math.round(spent6mo).toLocaleString('en-US')} (6 mo)`}
               onPress={() => router.push('/spending')}
             />
-            <Tile accent="#8E44AD" title="Usage" detail="Mileage history" onPress={() => router.push('/usage')} />
           </View>
 
           <SpendChart data={data} />

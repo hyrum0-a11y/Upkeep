@@ -53,7 +53,7 @@ export const accentFor = (index: number) => ACCENTS[((index % ACCENTS.length) + 
 /** Home tile / chart color for each group. */
 export const categoryColor = { Vehicles: '#2E86DE', Equipment: '#E67E22', Bills: '#C0392B' } as const;
 
-export const kindColor = { Service: colors.primary, Repair: colors.warn, Fee: '#8E44AD', Fuel: '#16A085' } as const;
+export const kindColor = { Service: colors.primary, Repair: colors.warn, Fee: '#8E44AD', Issue: colors.danger, Fuel: '#16A085' } as const;
 
 export const statusColor: Record<Status, string> = {
   Overdue: colors.danger,
@@ -132,6 +132,25 @@ export function Chip({ label, selected, onPress }: { label: string; selected: bo
   );
 }
 
+/** One bar of options, one selected (e.g. Service | Repair | Fee | Issue). */
+export function Segmented<T extends string>({ options, value, onChange }: { options: readonly T[]; value: T; onChange: (v: T) => void }) {
+  return (
+    <View style={styles.seg}>
+      {options.map((o, i) => (
+        <Pressable
+          key={o}
+          onPress={() => onChange(o)}
+          accessibilityRole="button"
+          accessibilityState={{ selected: value === o }}
+          style={[styles.segItem, i > 0 && styles.segDivider, value === o && { backgroundColor: colors.primary }]}
+        >
+          <Text style={[styles.chipText, { color: value === o ? colors.primaryText : colors.primary }]}>{o}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 export function Field({
   label,
   value,
@@ -141,8 +160,11 @@ export function Field({
   multiline,
   secure,
   caps,
+  right,
 }: {
   label: string;
+  /** Small extra next to the label, e.g. Today / Yesterday links. */
+  right?: ReactNode;
   value: string;
   onChangeText: (s: string) => void;
   placeholder?: string;
@@ -153,7 +175,10 @@ export function Field({
 }) {
   return (
     <View style={{ gap: 6 }}>
-      <Text style={styles.label}>{label}</Text>
+      <Row style={{ justifyContent: 'space-between' }}>
+        <Text style={styles.label}>{label}</Text>
+        {right}
+      </Row>
       <TextInput
         value={value}
         onChangeText={onChangeText}
@@ -222,6 +247,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
   },
+  seg: { flexDirection: 'row', borderWidth: 1, borderColor: colors.primary, borderRadius: 10, overflow: 'hidden' },
+  segItem: { flex: 1, alignItems: 'center', paddingVertical: 8 },
+  segDivider: { borderLeftWidth: 1, borderLeftColor: colors.primary },
   chipText: { fontSize: 15, color: colors.text, fontWeight: '500' },
   label: { fontSize: 14, fontWeight: '600', color: colors.muted },
   input: {

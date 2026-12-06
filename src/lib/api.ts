@@ -176,8 +176,13 @@ export async function testConnection(input: Settings): Promise<SheetData> {
   return D.compute(remote.store, today());
 }
 
-export function addService(entry: D.NewEntry) {
-  return change(`Log ${entry.service} for ${entry.item}`, (s) => D.addEntries(s, [entry], now()));
+/** Log an entry. `fixes`: an open Issue this entry fixed, marked resolved and linked in the same commit. */
+export function addService(entry: D.NewEntry, fixes?: string) {
+  const id = D.newId();
+  return change(`Log ${entry.service} for ${entry.item}`, (s) => {
+    const next = D.addEntries(s, [entry], now(), () => id);
+    return fixes ? D.resolveIssue(next, fixes, entry.date, id) : next;
+  });
 }
 
 /** Several entries in one commit, e.g. starting points for a vehicle. */
@@ -185,8 +190,11 @@ export function addServices(entries: D.NewEntry[]) {
   return change(`Starting points for ${entries[0]?.item ?? 'items'}`, (s) => D.addEntries(s, entries, now()));
 }
 
-export function updateService(id: string, entry: D.NewEntry) {
-  return change(`Edit ${entry.service} for ${entry.item}`, (s) => D.updateEntry(s, id, entry, now()));
+export function updateService(id: string, entry: D.NewEntry, fixes?: string) {
+  return change(`Edit ${entry.service} for ${entry.item}`, (s) => {
+    const next = D.updateEntry(s, id, entry, now());
+    return fixes ? D.resolveIssue(next, fixes, entry.date, id) : next;
+  });
 }
 
 export function deleteService(id: string) {

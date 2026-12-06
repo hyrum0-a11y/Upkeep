@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Card, Chip, Row, colors, kindColor, text } from '../components/ui';
 import { refresh, useSheet } from '../lib/api';
-import { entryLabel, formatCost, formatDate, kindOf, nameFor, newestFirst, spendingByYear, type KindTotals } from '../lib/format';
+import { entryLabel, formatCost, formatDate, kindOf, nameFor, newestFirst, spendingByYear, work, type KindTotals } from '../lib/format';
 
 /** Money spent: per year, split into services, repairs and fees, then per vehicle / equipment, then the entries. */
 export default function SpendingScreen() {
@@ -13,7 +13,7 @@ export default function SpendingScreen() {
   const years = data ? spendingByYear(data, withFuel && hasFuel) : [];
   const [picked, setPicked] = useState<string | null>(null);
   const year = years.find((y) => y.year === picked) ?? years[0];
-  const entries = data && year ? newestFirst(data.log.filter((e) => e.cost && e.date.startsWith(year.year))) : [];
+  const entries = data && year ? newestFirst(work(data.log).filter((e) => e.cost && e.date.startsWith(year.year))) : [];
 
   return (
     <ScrollView contentContainerStyle={styles.wrap} refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} />}>

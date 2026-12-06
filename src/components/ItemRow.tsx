@@ -1,5 +1,17 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { displayName, formatCost, formatDate, formatReading, itemIcon, summarize, type Item, type SheetData } from '../lib/format';
+import {
+  activeWarranties,
+  displayName,
+  formatCost,
+  formatDate,
+  formatReading,
+  itemIcon,
+  openIssues,
+  summarize,
+  warrantyUntil,
+  type Item,
+  type SheetData,
+} from '../lib/format';
 import { accentFor, colors } from './ui';
 
 /** One compact card per vehicle or piece of equipment: its description, then the same four facts in a row. */
@@ -20,6 +32,12 @@ export function ItemRow({ it, data, onPress }: { it: Item; data: SheetData; onPr
       : ['Spent', sum.spent ? formatCost(sum.spent) : '—', 'total'],
     ['6 mo', sum.spent6mo ? formatCost(sum.spent6mo) : '$0', 'spent'],
   ];
+  const issues = openIssues(it.name, data).length;
+  const warranty = activeWarranties(it, data)[0];
+  const flags = [
+    issues ? `⚠️ ${issues} open issue${issues === 1 ? '' : 's'}` : '',
+    warranty ? `🛡️ Warranty until ${warrantyUntil(warranty, it.meter)}` : '',
+  ].filter(Boolean);
   return (
     <Pressable
       onPress={onPress}
@@ -40,6 +58,11 @@ export function ItemRow({ it, data, onPress }: { it: Item; data: SheetData; onPr
           </View>
         ))}
       </View>
+      {flags.length ? (
+        <Text style={styles.sub} numberOfLines={1}>
+          {flags.join(' · ')}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }

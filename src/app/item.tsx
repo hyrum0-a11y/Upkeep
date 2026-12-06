@@ -1,7 +1,7 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Linking, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
-import { Banner, Button, Card, Field, FormScroll, Row, StatusPill, colors, text } from '../components/ui';
+import { Banner, Button, Card, Field, FormScroll, Row, StatusPill, colors, kindColor, text } from '../components/ui';
 import { MileageChart } from '../components/MileageChart';
 import {
   deleteReading,
@@ -38,6 +38,13 @@ import {
   readingHistory,
   toISODate,
   summarize,
+  activeWarranties,
+  isIssue,
+  openIssues,
+  warrantyForIssue,
+  warrantyUntil,
+  work,
+  kindOf,
   type Meter,
   type Reading,
   type ScheduleItem,
@@ -80,6 +87,14 @@ export default function ItemScreen() {
   const usage = perMonth(it.name, data);
   const fuel = isVehicle(it) ? fuelStats(it.name, data) : null;
   const title = itemTitle(it);
+  const issues = openIssues(it.name, data);
+  const warranties = activeWarranties(it, data);
+  /** "Open · 🛡️ under warranty" or "Resolved 2026-12-20 by EGR valve replacement". */
+  const issueStatus = (e: (typeof history)[number]) => {
+    if (!e.resolved) return `Open${warrantyForIssue(e, data).length ? ' · 🛡️ under warranty' : ''}`;
+    const fix = data.log.find((x) => x.id === e.fixedBy);
+    return `Resolved ${formatDate(e.resolved)}${fix ? ` by ${fix.service}` : ''}`;
+  };
 
   async function run(fn: () => Promise<unknown>, done?: () => void) {
     setBusy(true);
@@ -154,7 +169,7 @@ export default function ItemScreen() {
             </Text>
           ))}
           {(() => {
-            const recent = history.filter((e) => e.service === s.service);
+            const recent = work(history).filter((e) => e.service === s.service);
             return recent.length ? (
               <>
                 <Text style={[text.section, { marginTop: 6 }]}>Recent records</Text>
@@ -290,6 +305,21 @@ export default function ItemScreen() {
           </Text>
         ) : null}
         {usage !== null && m ? <Text style={text.body}>About {formatReading(usage, m)} per month</Text> : null}
+        {warranties.map((w) => (
+          <Text key={w.entry.id} style={text.body}>
+            🛡️ Under warranty until {warrantyUntil(w, m)} <Text style={text.muted}>({w.entry.service})</Text>
+          </Text>
+        ))}
+        {issues.map((e) => (
+          <Text
+            key={e.id}
+            style={[text.body, { color: colors.danger }]}
+            onPress={() => router.push({ pathname: '/add', params: { id: e.id } })}
+          >
+            ⚠️ {e.service}
+            {warrantyForIssue(e, data).length ? ' · 🛡️ under warranty' : ''}
+          </Text>
+        ))}
       </Card>
       {m ? <MileageChart item={it.name} data={data} meter={m} /> : null}
 
@@ -532,7 +562,7 @@ export default function ItemScreen() {
         <View key={year} style={{ gap: 8 }}>
           <Row style={{ justifyContent: 'space-between', marginTop: 4 }}>
             <Text style={text.h2}>{year}</Text>
-            <Text style={text.muted}>{formatCost(entries.reduce((t, e) => t + (e.cost ?? 0), 0))} spent</Text>
+            <Text style={text.muted}>{formatCost(work(entries).reduce((t, e) => t + (e.cost ?? 0), 0))} spent</Text>
           </Row>
           {entries.map((e) => (
             <Card
@@ -540,13 +570,25 @@ export default function ItemScreen() {
               onPress={e.id ? () => router.push({ pathname: '/add', params: { id: e.id } }) : undefined}
             >
               <Row style={{ justifyContent: 'space-between' }}>
-                <Text style={[text.body, { fontWeight: '600', flex: 1 }]}>{entryLabel(e)}</Text>
-                {e.cost ? <Text style={[text.body, { fontWeight: '600' }]}>{formatCost(e.cost)}</Text> : null}
+                <Text
+                  style={[text.body, { fontWeight: '600', flex: 1 }, isIssue(e) && !e.resolved && { color: colors.danger }]}
+                  numberOfLines={2}
+                >
+                  {isIssue(e) ? '⚠️ ' : <Text style={{ color: kindColor[kindOf(e, data)] }}>● </Text>}
+                  {entryLabel(e)}
+                </Text>
+                {e.cost && !isIssue(e) ? <Text style={[text.body, { fontWeight: '600' }]}>{formatCost(e.cost)}</Text> : null}
               </Row>
-              <Text style={text.muted}>
-                {[formatDate(e.date), e.reading !== null && m && formatReading(e.reading, m), e.shop].filter(Boolean).join(' · ')}
+              <Text style={text.muted} numberOfLines={1}>
+                {[formatDate(e.date), e.reading !== null && m && formatReading(e.reading, m), !isIssue(e) && e.shop].filter(Boolean).join(' · ')}
+                {isIssue(e) ? ` · ${issueStatus(e)}` : ''}
               </Text>
-              {e.notes ? <Text style={text.body}>{e.notes}</Text> : null}
+              {/* Notes stay to one line so the list is easy to scan; tap the card for the rest. */}
+              {e.notes ? (
+                <Text style={text.muted} numberOfLines={1}>
+                  {e.notes}
+                </Text>
+              ) : null}
             </Card>
           ))}
         </View>
