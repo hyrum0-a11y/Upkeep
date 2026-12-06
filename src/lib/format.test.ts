@@ -512,4 +512,9 @@ test('issues and warranties', () => {
   assert.equal(s.log[0].resolved, '2026-12-20');
   assert.equal(s.log[0].fixedBy, undefined);
   assert.throws(() => D.resolveIssue(s, 'nope', '2026-12-20'));
+  // editing keeps fields the form doesn't know about
+  s = D.parseStore(JSON.stringify({ items: [{ name: 'A' }], log: [{ id: 'x', item: 'A', service: 'B', date: '2026-01-01', photo: 'p.jpg' }] }));
+  // the Log form sends only the fields it knows
+  s = D.updateEntry(s, 'x', { item: 'A', service: 'B', date: '2026-01-01', reading: null, cost: null, shop: '', notes: 'edited' }, '2026-01-02T00:00:00Z');
+  assert.equal((s.log[0] as Record<string, unknown>).photo, 'p.jpg');
 });

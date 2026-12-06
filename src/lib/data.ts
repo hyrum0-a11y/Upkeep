@@ -277,7 +277,8 @@ export function updateEntry(s: Store, id: string, e: NewEntry, now: string): Sto
       ? { ...i, reading: e.reading, readingUpdated: now.slice(0, 10) }
       : i,
   );
-  return { ...s, items, log: s.log.map((x) => (x.id === id ? { ...e, id, entered: x.entered } : x)) };
+  // Keep fields this version doesn't know about (added by hand or by a newer version) so editing never loses them.
+  return { ...s, items, log: s.log.map((x) => (x.id === id ? { ...extras(x, LOG_KEYS), ...e, id, entered: x.entered } : x)) };
 }
 
 export function deleteEntry(s: Store, id: string): Store {

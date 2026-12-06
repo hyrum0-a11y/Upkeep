@@ -115,11 +115,11 @@ export default function AddService() {
         date,
         reading: r,
         service: name,
-        cost: issue ? null : c,
+        cost: c, // kept even when hidden (Issue), so switching type never loses it
         shop: shop.trim(),
         notes: notes.trim(),
         kind,
-        ...(trouble && !issue ? { troubleshooting: true } : {}),
+        ...(trouble ? { troubleshooting: true } : {}),
         ...(issue && resolved ? { resolved, ...(fixedBy ? { fixedBy } : {}) } : {}),
         ...(wm ? { warrantyMonths: wm } : {}),
         ...(wmi ? { warrantyMiles: wmi } : {}),
